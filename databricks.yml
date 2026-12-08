@@ -1,0 +1,39 @@
+# Databricks Asset Bundle: Job, що наскрізно запускає пайплайн (ingest -> pipeline).
+# Розгортання: databricks bundle deploy  ->  запуск: databricks bundle run citibike_pipeline
+# НЕ ПЕРЕВІРЕНО у Free Edition: якщо bundle не розгортається, той самий Job створюється вручну
+# (Jobs & Pipelines -> Create job -> дві задачі типу "Python script" з файлами нижче, serverless, залежність h3).
+bundle:
+  name: pizzabyte-citibike
+
+resources:
+  jobs:
+    citibike_pipeline:
+      name: citibike_pipeline
+      description: "Citi Bike: розпакування zip -> Bronze -> Silver -> Gold -> перевірки цілісності"
+      tasks:
+        - task_key: ingest
+          spark_python_task:
+            python_file: ./scripts/ingest_raw.py
+          environment_key: default
+        - task_key: pipeline
+          depends_on:
+            - task_key: ingest
+          spark_python_task:
+            python_file: ./scripts/run_pipeline.py
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec:
+            client: "2"
+            dependencies:
+              - h3>=4.0,<5
+      # Нові дані Citi Bike публікує раз на місяць, тож щомісячний запуск; за замовчуванням на паузі.
+      schedule:
+        quartz_cron_expression: "0 0 6 10 * ?"
+        timezone_id: "America/New_York"
+        pause_status: PAUSED
+
+targets:
+  dev:
+    default: true
+    mode: development

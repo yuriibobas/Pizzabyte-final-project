@@ -1,0 +1,10 @@
+# Локальна розробка і тести (без Databricks): pytest піднімає локальний Spark,
+# H3-функції Databricks SQL емулюються Python-бібліотекою h3 (див. tests/conftest.py).
+-r requirements.txt
+pyspark>=3.5
+pandas>=2.0
+numpy>=1.26
+scipy>=1.11
+matplotlib>=3.8
+pyarrow>=14
+pytest>=8
