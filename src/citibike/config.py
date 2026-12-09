@@ -81,7 +81,7 @@ BENCH = {
     # 2020 Neighborhood Tabulation Areas, NYC Open Data (DCP), 262 полігони
     "nta_url": "https://data.cityofnewyork.us/api/v3/views/9nt8-h7nd/query.geojson?accessType=DOWNLOAD",
     "nta_path": f"{VOLUME_ROOT}/polygons/nta2020.geojson",
-    "sample_per_mille": 10,      # 10 з 1000 = 1% поїздок; вибірка за xxhash64(ride_id), тому відтворювана
+    "sample_per_mille": 100,     # 100 з 1000 = 10% поїздок (1% теж запускали, див. висновок у ноутбуці); вибірка за xxhash64(ride_id), тому відтворювана
     "resolutions": [8, 9, 10],
     "repeats": 3,                # кожен запит запускаємо 3 рази і беремо медіану часу
 }
