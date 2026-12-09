@@ -1,0 +1,1000 @@
+{
+  "datasets": [
+    {
+      "name": "ds_totals",
+      "displayName": "Підсумки",
+      "queryLines": [
+        "SELECT\n",
+        "  (SELECT count(*) FROM workspace.citibike.silver_trips) AS trips,\n",
+        "  (SELECT count(DISTINCT h3_cell) FROM workspace.citibike.gold_cell_rebalancing) AS zones\n"
+      ]
+    },
+    {
+      "name": "ds_hourly",
+      "displayName": "Типовий день: потік",
+      "queryLines": [
+        "SELECT CASE day_type WHEN 'weekday' THEN 'Будній' ELSE 'Вихідний' END AS day_type, hour_of_day, 'Виїзди' AS series, sum(avg_departures) AS bikes\n",
+        "FROM workspace.citibike.gold_cell_profile GROUP BY ALL\n",
+        "UNION ALL\n",
+        "SELECT CASE day_type WHEN 'weekday' THEN 'Будній' ELSE 'Вихідний' END AS day_type, hour_of_day, 'Приїзди' AS series, sum(avg_arrivals) AS bikes\n",
+        "FROM workspace.citibike.gold_cell_profile GROUP BY ALL\n"
+      ]
+    },
+    {
+      "name": "ds_imbalance",
+      "displayName": "Типовий день: дисбаланс",
+      "queryLines": [
+        "SELECT CASE day_type WHEN 'weekday' THEN 'Будній' ELSE 'Вихідний' END AS day_type, hour_of_day, sum(abs(avg_net_flow)) AS imbalance\n",
+        "FROM workspace.citibike.gold_cell_profile GROUP BY ALL\n"
+      ]
+    },
+    {
+      "name": "ds_zones",
+      "displayName": "Зони: перебалансування",
+      "queryLines": [
+        "WITH names AS (\n",
+        "  SELECT start_h3_r9 AS h3_cell, max_by(start_station_name, n) AS station\n",
+        "  FROM (SELECT start_h3_r9, start_station_name, count(*) AS n\n",
+        "        FROM workspace.citibike.silver_trips WHERE start_station_name IS NOT NULL GROUP BY ALL)\n",
+        "  GROUP BY start_h3_r9\n",
+        ")\n",
+        "SELECT CASE r.day_type WHEN 'weekday' THEN 'Будній' ELSE 'Вихідний' END AS day_type,\n",
+        "  coalesce(n.station, h3_h3tostring(r.h3_cell)) AS zone,\n",
+        "  h3_h3tostring(r.h3_cell) AS cell_id,\n",
+        "  r.role, r.daily_departures, r.daily_arrivals, r.daily_net_flow,\n",
+        "  r.morning_stock_needed, r.max_surplus, r.deficit_peak_hour,\n",
+        "  rank() OVER (PARTITION BY r.day_type ORDER BY r.morning_stock_needed DESC) AS stock_rank,\n",
+        "  CAST(get_json_object(h3_centerasgeojson(r.h3_cell), '$.coordinates[1]') AS DOUBLE) AS lat,\n",
+        "  CAST(get_json_object(h3_centerasgeojson(r.h3_cell), '$.coordinates[0]') AS DOUBLE) AS lng\n",
+        "FROM workspace.citibike.gold_cell_rebalancing r LEFT JOIN names n USING (h3_cell)\n"
+      ]
+    },
+    {
+      "name": "ds_forecast",
+      "displayName": "Прогноз: факт, модель, baseline",
+      "queryLines": [
+        "WITH names AS (\n",
+        "  SELECT start_h3_r9 AS h3_cell, max_by(start_station_name, n) AS station\n",
+        "  FROM (SELECT start_h3_r9, start_station_name, count(*) AS n\n",
+        "        FROM workspace.citibike.silver_trips WHERE start_station_name IS NOT NULL GROUP BY ALL)\n",
+        "  GROUP BY start_h3_r9\n",
+        ")\n",
+        "SELECT coalesce(n.station, h3_h3tostring(f.h3_cell)) AS zone, f.hour_ts,\n",
+        "  stack(3, 'Факт', CAST(f.actual_departures AS DOUBLE),\n",
+        "           'Модель', f.predicted_departures,\n",
+        "           'Baseline', f.baseline_departures) AS (series, departures)\n",
+        "FROM workspace.citibike.gold_departure_forecast f LEFT JOIN names n USING (h3_cell)\n"
+      ]
+    },
+    {
+      "name": "ds_metrics",
+      "displayName": "Прогноз: метрики",
+      "queryLines": [
+        "SELECT CASE method WHEN 'hist_gradient_boosting' THEN 'Модель' ELSE 'Baseline' END AS method_label,\n",
+        "  stack(3, 'MAE', mae, 'RMSE', rmse, 'MAE, години з виїздами', mae_active) AS (metric, value)\n",
+        "FROM workspace.citibike.gold_departure_forecast_metrics\n"
+      ]
+    },
+    {
+      "name": "ds_gain",
+      "displayName": "Прогноз: покращення",
+      "queryLines": [
+        "SELECT round(100 * (1 - m.mae / b.mae), 1) AS mae_gain, round(100 * (1 - m.rmse / b.rmse), 1) AS rmse_gain\n",
+        "FROM workspace.citibike.gold_departure_forecast_metrics m\n",
+        "JOIN workspace.citibike.gold_departure_forecast_metrics b\n",
+        "  ON m.method = 'hist_gradient_boosting' AND b.method = 'mean_same_hour_previous_4_weeks'\n"
+      ]
+    },
+    {
+      "name": "ds_top",
+      "displayName": "Зони: топ-15",
+      "queryLines": [
+        "SELECT * FROM (\n",
+        "WITH names AS (\n",
+        "  SELECT start_h3_r9 AS h3_cell, max_by(start_station_name, n) AS station\n",
+        "  FROM (SELECT start_h3_r9, start_station_name, count(*) AS n\n",
+        "        FROM workspace.citibike.silver_trips WHERE start_station_name IS NOT NULL GROUP BY ALL)\n",
+        "  GROUP BY start_h3_r9\n",
+        ")\n",
+        "SELECT CASE r.day_type WHEN 'weekday' THEN 'Будній' ELSE 'Вихідний' END AS day_type,\n",
+        "  coalesce(n.station, h3_h3tostring(r.h3_cell)) AS zone,\n",
+        "  h3_h3tostring(r.h3_cell) AS cell_id,\n",
+        "  r.role, r.daily_departures, r.daily_arrivals, r.daily_net_flow,\n",
+        "  r.morning_stock_needed, r.max_surplus, r.deficit_peak_hour,\n",
+        "  rank() OVER (PARTITION BY r.day_type ORDER BY r.morning_stock_needed DESC) AS stock_rank,\n",
+        "  CAST(get_json_object(h3_centerasgeojson(r.h3_cell), '$.coordinates[1]') AS DOUBLE) AS lat,\n",
+        "  CAST(get_json_object(h3_centerasgeojson(r.h3_cell), '$.coordinates[0]') AS DOUBLE) AS lng\n",
+        "FROM workspace.citibike.gold_cell_rebalancing r LEFT JOIN names n USING (h3_cell)\n",
+        ") WHERE stock_rank <= 15\n"
+      ]
+    },
+    {
+      "name": "ds_stock",
+      "displayName": "Зони: ранковий запас",
+      "queryLines": [
+        "SELECT CASE day_type WHEN 'weekday' THEN 'Будній' ELSE 'Вихідний' END AS day_type, round(sum(morning_stock_needed)) AS stock\n",
+        "FROM workspace.citibike.gold_cell_rebalancing GROUP BY ALL\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "page_demand",
+      "displayName": "Попит і перебалансування",
+      "layout": [
+        {
+          "widget": {
+            "name": "p1_title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Citi Bike, Нью-Йорк: попит і перебалансування\n",
+                "Січень-червень 2026, клітинки H3 res 9 (≈0,1 км²). Зона названа за найчастішою станцією старту в клітинці.\n",
+                "Час - місцевий час Нью-Йорка. Фільтр **Тип дня** діє на всі графіки цієї сторінки, крім кількості поїздок і зон.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "f_day",
+            "queries": [
+              {
+                "name": "ds_hourly_day_type",
+                "query": {
+                  "datasetName": "ds_hourly",
+                  "fields": [
+                    {
+                      "name": "day_type",
+                      "expression": "`day_type`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "ds_imbalance_day_type",
+                "query": {
+                  "datasetName": "ds_imbalance",
+                  "fields": [
+                    {
+                      "name": "day_type",
+                      "expression": "`day_type`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "ds_zones_day_type",
+                "query": {
+                  "datasetName": "ds_zones",
+                  "fields": [
+                    {
+                      "name": "day_type",
+                      "expression": "`day_type`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "ds_top_day_type",
+                "query": {
+                  "datasetName": "ds_top",
+                  "fields": [
+                    {
+                      "name": "day_type",
+                      "expression": "`day_type`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "ds_stock_day_type",
+                "query": {
+                  "datasetName": "ds_stock",
+                  "fields": [
+                    {
+                      "name": "day_type",
+                      "expression": "`day_type`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "day_type",
+                    "displayName": "Тип дня",
+                    "queryName": "ds_hourly_day_type"
+                  },
+                  {
+                    "fieldName": "day_type",
+                    "displayName": "Тип дня",
+                    "queryName": "ds_imbalance_day_type"
+                  },
+                  {
+                    "fieldName": "day_type",
+                    "displayName": "Тип дня",
+                    "queryName": "ds_zones_day_type"
+                  },
+                  {
+                    "fieldName": "day_type",
+                    "displayName": "Тип дня",
+                    "queryName": "ds_top_day_type"
+                  },
+                  {
+                    "fieldName": "day_type",
+                    "displayName": "Тип дня",
+                    "queryName": "ds_stock_day_type"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Тип дня"
+              },
+              "selection": {
+                "defaultSelection": {
+                  "values": {
+                    "dataType": "STRING",
+                    "values": [
+                      {
+                        "value": "Будній"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "c_trips",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_totals",
+                  "fields": [
+                    {
+                      "name": "sum(trips)",
+                      "expression": "SUM(`trips`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(trips)",
+                  "displayName": "Очищених поїздок"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Очищених поїздок"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "c_zones",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_totals",
+                  "fields": [
+                    {
+                      "name": "sum(zones)",
+                      "expression": "SUM(`zones`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(zones)",
+                  "displayName": "Активних зон"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Активних зон"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 1,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "c_stock",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_stock",
+                  "fields": [
+                    {
+                      "name": "sum(stock)",
+                      "expression": "SUM(`stock`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(stock)",
+                  "displayName": "Ранковий запас, велосипедів"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Ранковий запас, велосипедів",
+                "showDescription": true,
+                "description": "Щоб жодна зона не спорожніла без перевезень"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w_flow",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_hourly",
+                  "fields": [
+                    {
+                      "name": "hour_of_day",
+                      "expression": "`hour_of_day`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    },
+                    {
+                      "name": "sum(bikes)",
+                      "expression": "SUM(`bikes`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour_of_day",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Година"
+                },
+                "y": {
+                  "fieldName": "sum(bikes)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Поїздок за годину"
+                },
+                "color": {
+                  "fieldName": "series",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Потік"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Потік по годинах типового дня",
+                "showDescription": true,
+                "description": "Середні виїзди і приїзди по всьому місту"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w_imb",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_imbalance",
+                  "fields": [
+                    {
+                      "name": "hour_of_day",
+                      "expression": "`hour_of_day`"
+                    },
+                    {
+                      "name": "sum(imbalance)",
+                      "expression": "SUM(`imbalance`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour_of_day",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Година"
+                },
+                "y": {
+                  "fieldName": "sum(imbalance)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Сума |приїзди - виїзди| по зонах"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Коли місто розбалансовується",
+                "showDescription": true,
+                "description": "Сума модулів дисбалансу arrivals - departures по всіх зонах. Це ознака потреби в перевезеннях, а не фактичний запас: даних про наявність велосипедів у нас немає"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 4,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "w_map",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_zones",
+                  "fields": [
+                    {
+                      "name": "daily_net_flow",
+                      "expression": "`daily_net_flow`"
+                    },
+                    {
+                      "name": "lat",
+                      "expression": "`lat`"
+                    },
+                    {
+                      "name": "lng",
+                      "expression": "`lng`"
+                    },
+                    {
+                      "name": "zone",
+                      "expression": "`zone`"
+                    },
+                    {
+                      "name": "role",
+                      "expression": "`role`"
+                    },
+                    {
+                      "name": "deficit_peak_hour",
+                      "expression": "`deficit_peak_hour`"
+                    },
+                    {
+                      "name": "morning_stock_needed",
+                      "expression": "`morning_stock_needed`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "showDescription": true,
+                "title": {
+                  "value": "Карта зон перебалансування",
+                  "fields": []
+                },
+                "description": {
+                  "value": "Розмір точки - ранковий запас, колір - чистий потік за день (червоний - дефіцит)",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "mark": {
+                "opacity": 0.75
+              },
+              "widgetType": "symbol-map",
+              "encodings": {
+                "coordinates": {
+                  "coordinateType": "longitude-latitude",
+                  "latitude": {
+                    "fieldName": "lat"
+                  },
+                  "longitude": {
+                    "fieldName": "lng"
+                  }
+                },
+                "color": {
+                  "fieldName": "daily_net_flow",
+                  "displayName": "Чистий потік, велосипедів/день",
+                  "scale": {
+                    "type": "quantitative",
+                    "colorRamp": {
+                      "mode": "scheme",
+                      "scheme": "redblue"
+                    }
+                  }
+                },
+                "size": {
+                  "fieldName": "morning_stock_needed",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Ранковий запас"
+                },
+                "extra": [
+                  {
+                    "fieldName": "zone",
+                    "displayName": "Зона"
+                  },
+                  {
+                    "fieldName": "role",
+                    "displayName": "Роль"
+                  },
+                  {
+                    "fieldName": "deficit_peak_hour",
+                    "displayName": "Пік дефіциту, год"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 4,
+            "height": 9
+          }
+        },
+        {
+          "widget": {
+            "name": "w_top",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_top",
+                  "fields": [
+                    {
+                      "name": "zone",
+                      "expression": "`zone`"
+                    },
+                    {
+                      "name": "sum(morning_stock_needed)",
+                      "expression": "SUM(`morning_stock_needed`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(morning_stock_needed)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Велосипедів на ранок"
+                },
+                "y": {
+                  "fieldName": "zone",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Зона"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Топ-15 зон за ранковим запасом"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 10,
+            "width": 2,
+            "height": 9
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "name": "page_forecast",
+      "displayName": "Прогноз",
+      "layout": [
+        {
+          "widget": {
+            "name": "p2_title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Історичний тест прогнозу виїздів\n",
+                "3-30 червня 2026, 1 550 зон × 672 години. Прогноз на одну годину вперед за фактами попередніх годин.\n",
+                "Baseline - середнє тієї самої години за чотири попередні тижні. Без вибраної зони графік показує суму по всіх зонах.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "f_zone",
+            "queries": [
+              {
+                "name": "ds_forecast_zone",
+                "query": {
+                  "datasetName": "ds_forecast",
+                  "fields": [
+                    {
+                      "name": "zone",
+                      "expression": "`zone`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "zone",
+                    "displayName": "Зона",
+                    "queryName": "ds_forecast_zone"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Зона"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "c_mae",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_gain",
+                  "fields": [
+                    {
+                      "name": "sum(mae_gain)",
+                      "expression": "SUM(`mae_gain`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(mae_gain)",
+                  "displayName": "Зниження MAE, %"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Зниження MAE, %"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "c_rmse",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_gain",
+                  "fields": [
+                    {
+                      "name": "sum(rmse_gain)",
+                      "expression": "SUM(`rmse_gain`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(rmse_gain)",
+                  "displayName": "Зниження RMSE, %"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Зниження RMSE, %"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "w_fc",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_forecast",
+                  "fields": [
+                    {
+                      "name": "hour_ts",
+                      "expression": "`hour_ts`"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    },
+                    {
+                      "name": "sum(departures)",
+                      "expression": "SUM(`departures`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour_ts",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Година (Нью-Йорк)"
+                },
+                "y": {
+                  "fieldName": "sum(departures)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Виїздів"
+                },
+                "color": {
+                  "fieldName": "series",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Ряд"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Факт, модель і baseline по годинах"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "w_metrics",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_metrics",
+                  "fields": [
+                    {
+                      "name": "metric",
+                      "expression": "`metric`"
+                    },
+                    {
+                      "name": "method_label",
+                      "expression": "`method_label`"
+                    },
+                    {
+                      "name": "sum(value)",
+                      "expression": "SUM(`value`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "metric",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Метрика"
+                },
+                "y": {
+                  "fieldName": "sum(value)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Виїздів на зону за годину"
+                },
+                "color": {
+                  "fieldName": "method_label",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Метод"
+                }
+              },
+              "mark": {
+                "layout": "group"
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "MAE і RMSE: модель проти baseline",
+                "showDescription": true,
+                "description": "Обидва методи оцінено на тих самих 1 041 600 рядках"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "p2_note",
+            "multilineTextboxSpec": {
+              "lines": [
+                "### Як читати\n",
+                "- **MAE** - середня помилка у виїздах на зону за годину. **RMSE** сильніше штрафує великі промахи.\n",
+                "- Метрики рахуються по всьому тесту і не змінюються від фільтра зони.\n",
+                "- 28 зон, які вперше з'явилися в тестовому періоді, в оцінку не входять.\n",
+                "- 23 лютого 2026 у джерелі немає записів про виїзди, для моделі цей день пропущений.\n"
+              ]
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 11,
+            "width": 3,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    },
+    "applyModeEnabled": false
+  }
+}

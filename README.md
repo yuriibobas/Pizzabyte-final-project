@@ -31,6 +31,13 @@ flowchart LR
 - **Gold** містить погодинні потоки, типовий день, оцінки для перебалансування та результати історичного тесту прогнозу виїздів.
 - Докладніше в [Technical architecture](docs/technical_architecture.md) і [контракті даних](docs/data_contract.md).
 
+## Матеріали
+
+- **Dashboard:** [Citi Bike: попит і перебалансування](https://dbc-6636093d-2727.cloud.databricks.com/dashboardsv3/01f1f4129feb1157b3307016fd3c3f9e/published?o=7474651620261756), як ним користуватись описано в [Data product guide](docs/data_product_guide.md)
+- [Executive summary](docs/executive_summary.md), одна сторінка для керівника
+- [Analysis report](docs/analysis_report.md), результати EDA, H3 benchmark і прогнозу
+- [Technical architecture](docs/technical_architecture.md) і [контракт даних](docs/data_contract.md)
+
 ## Структура репозиторію
 
 ```
@@ -41,7 +48,8 @@ flowchart LR
 │   ├── pipeline.py        Bronze -> Silver -> Gold, правила чистки, перевірки цілісності
 │   ├── eda.py             часовий аналіз, тренд, сезонність, baseline-прогнози
 │   ├── spatial.py         мапи (pydeck), дисбаланс, перебалансування, маршрути, вибір роздільності H3
-│   └── forecast.py        історичний тест прогнозу виїздів і порівняння з baseline
+│   ├── forecast.py        історичний тест прогнозу виїздів і порівняння з baseline
+│   └── benchmark.py       H3 benchmark: ST_Contains проти join за клітинкою H3
 ├── scripts/               точки входу для Databricks Job
 │   ├── check_environment.py   перевірка H3, ST_-функцій, бібліотек
 │   ├── ingest_raw.py          крок 1 Job
@@ -49,9 +57,11 @@ flowchart LR
 ├── notebooks/             ноутбуки Databricks (.ipynb)
 │   ├── eda_temporal.ipynb       коли і хто їздить, тренд і сезонність
 │   ├── eda_spatial_gold.ipynb   просторові потоки й дисбаланс, мапи Нью-Йорка
-│   └── forecast_departures.ipynb  навчання, оцінка і публікація прогнозів у Gold
+│   ├── forecast_departures.ipynb  навчання, оцінка і публікація прогнозів у Gold
+│   └── h3_benchmark.ipynb         точний point-in-polygon проти H3 join на районах NYC
 ├── tests/                 pytest на локальному Spark (H3 емулюється бібліотекою h3)
-├── docs/                  документація (контракт даних, звіти)
+├── dashboards/            експорт Databricks dashboard (.lvdash.json)
+├── docs/                  документація (архітектура, контракт даних, звіти, гайд по dashboard)
 ├── databricks.yml         Job як Asset Bundle
 ├── requirements.txt       залежності поверх serverless-середовища Databricks
 └── requirements-dev.txt   локальна розробка і тести
@@ -79,6 +89,12 @@ flowchart LR
    [`forecast_departures.ipynb`](notebooks/forecast_departures.ipynb) на Serverless із доступним `scikit-learn`.
    Ноутбук публікує `workspace.citibike.gold_departure_forecast` і `workspace.citibike.gold_departure_forecast_metrics`.
    Повідомлення `FORECAST_READY` з'являється після запису й перевірки кількості рядків.
+5. **H3 benchmark.** Виконати всі клітинки [`h3_benchmark.ipynb`](notebooks/h3_benchmark.ipynb) на Serverless.
+   Ноутбук сам завантажує полігони районів у `/Volumes/workspace/citibike/raw/polygons/nta2020.geojson`.
+   Якщо serverless не має доступу до інтернету, файл треба завантажити вручну за посиланням з помилки і покласти туди ж.
+6. **Dashboard.** **Dashboards** → **Create dashboard** → **Import dashboard from file**, файл
+   [`dashboards/citibike_rebalancing.lvdash.json`](dashboards/citibike_rebalancing.lvdash.json). Потрібні Gold-таблиці
+   з кроків 2 і 4.
 
 Параметри збору, чистки, H3 та періоду прогнозного тесту визначено в [`src/citibike/config.py`](src/citibike/config.py).
 
@@ -97,6 +113,9 @@ flowchart LR
 - **Прогноз:** 3–30 червня 2026, 1 550 клітинок × 672 години. MAE зменшився з **1,974** для baseline до **1,832**
   для моделі (−7,2%). RMSE зменшився з **4,318** до **3,761** (−12,9%). Метрики порівняно на тих самих
   1 041 600 рядках, включно з нульовими годинами.
+- **H3 benchmark:** на 2 млн точок і 262 районах NYC join за клітинкою H3 ≈2 рази швидший за `ST_Contains`
+  (2,3 с проти 4,8 с), і розрив росте з обсягом. Збіг з точним методом 88% на res 9 і 91% на res 10.
+  Майже всі розбіжності біля меж районів, бо станції стоять на вулицях-межах.
 
 ## Обмеження
 
@@ -109,6 +128,8 @@ flowchart LR
 ## Дані і ліцензія
 
 Citi Bike System Data, <https://citibikenyc.com/system-data>, згідно з NYCBS Data Use Policy.
+Полігони районів для H3 benchmark: [2020 Neighborhood Tabulation Areas](https://data.cityofnewyork.us/d/9nt8-h7nd),
+NYC Department of City Planning, NYC Open Data.
 Мапи: підкладка © CARTO, © OpenStreetMap contributors. Опис технологій: [H3](https://h3geo.org/docs/),
 [Delta Lake](https://docs.delta.io/), [scikit-learn](https://scikit-learn.org/).
 
@@ -118,12 +139,16 @@ Citi Bike System Data, <https://citibikenyc.com/system-data>, згідно з NY
 - планування робіт і структури проєкту;
 - написання коду пайплайну, аналізу, мап і тестів, а також виправлення помилок за повідомленнями з Databricks;
 - формулювання висновків за числами, які ми отримали, запускаючи код у Databricks;
-- чернетки документації (цей README, контракт даних).
+- чернетки документації (цей README, контракт даних);
+- код H3 benchmark (`benchmark.py`, `h3_benchmark.ipynb`), перша версія dashboard у форматі `.lvdash.json`
+  і чернетки executive summary, analysis report і гайду по dashboard.
 
 **OpenAI Codex** допоміг спланувати роботи, реалізувати модель і ноутбук історичного тесту, перевірити їх
 на синтетичних даних, проаналізувати вивід Databricks та підготувати технічну документацію.
 
 Що робила команда: обирала тему, дані й питання, запускала весь код у Databricks, перевіряла результати і висновки,
-приймала рішення (період, пороги, критерії вибору роздільності). Числа в документах походять із запусків на даних Citi Bike.
+приймала рішення (період, пороги, критерії вибору роздільності). Benchmark запускали в Databricks
+і вирішили повторити його на вибірці 10%, коли на 1% різниця у швидкості виявилась незначною. Dashboard налаштували
+й опублікували для команди. Числа в документах походять із запусків на даних Citi Bike.
 Помилки, які AI-код допустив і які ми виявили перевірками (наприклад, мовчазне видалення дублікатів
 і поїздки з 31 грудня в січневому файлі), описані в аналізі.
