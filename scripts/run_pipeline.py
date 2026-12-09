@@ -7,7 +7,8 @@ import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))  # пакет citibike з src/
+script_path = globals().get("__file__") or sys._getframe().f_code.co_filename
+sys.path.insert(0, str(Path(script_path).resolve().parents[1] / "src"))
 
 from citibike.pipeline import run_pipeline  # noqa: E402
 
