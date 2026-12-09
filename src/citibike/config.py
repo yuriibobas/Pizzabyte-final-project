@@ -28,6 +28,13 @@ T_DQ = tbl("silver_dq_report")              # звіт якості: скіль�
 T_GOLD_CELL_HOUR = tbl("gold_cell_hour")    # виїзди, приїзди і дисбаланс на комірку H3 і годину
 T_GOLD_CELL_PROFILE = tbl("gold_cell_profile")          # типовий день: середні виїзди/приїзди/дисбаланс на комірку × тип дня × годину
 T_GOLD_REBALANCING = tbl("gold_cell_rebalancing")       # на комірку × тип дня: скільки велосипедів потрібно зранку, де накопичуються
+T_GOLD_DEPARTURE_FORECAST = tbl("gold_departure_forecast")
+T_GOLD_DEPARTURE_FORECAST_METRICS = tbl("gold_departure_forecast_metrics")
+
+# Фіксований знімок даних для історичного тесту прогнозу; кінець не включається.
+FORECAST_START = "2026-01-01"
+FORECAST_END = "2026-07-01"
+FORECAST_TEST_DAYS = 28
 
 # ---- Які місяці обробляти ----
 MONTHS = None          # None = усі папки csv/YYYYMM; або список, наприклад ["202605", "202606"]
